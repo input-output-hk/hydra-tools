@@ -201,7 +201,7 @@
                 '';
               };
             in ''
-              timeout 30 ${lib.getExe script}
+              ${pkgs.coreutils}/bin/timeout 30 ${lib.getExe script}
             '';
           };
       };
