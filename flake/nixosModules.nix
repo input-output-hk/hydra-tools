@@ -147,7 +147,7 @@
                     ++ lib.optional (cfg.hydraPassFile != null) "hydra-pass:${cfg.hydraPassFile}"
                     ++ lib.optional (cfg.ghSecretFile != null) "github-secret:${cfg.ghSecretFile}";
 
-                  StateDirectory = "hydra";
+                  WorkingDirectory = "/var/lib/hydra";
                 }
                 // lib.optionalAttrs (cfg.environmentFile != null)
                 {EnvironmentFile = builtins.toPath cfg.environmentFile;};
