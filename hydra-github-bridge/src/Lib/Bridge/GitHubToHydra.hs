@@ -70,7 +70,7 @@ import GitHub.Data.Webhooks.Payload
     PullRequestTarget (..),
   )
 import Lib.Bridge.Watchdog (Heartbeats, updateHeartbeat)
-import Lib.GitHub (BridgeAPI, GitHubKey, HealthEndpointAPI, SingleHookEndpointAPI)
+import Lib.GitHub (BridgeAPI, GitHubKey, HealthEndpointAPI, SingleHookEndpointAPI, logRejectedHooks)
 import Lib.Hydra (Command, HydraClientEnv, HydraJobset)
 import Lib.Hydra qualified as Hydra
 import Network.HTTP.Client (newManager)
@@ -135,10 +135,10 @@ runApp heartbeats port app' =
     heartbeatMiddleware midapp req resp = updateHeartbeat' >> midapp req resp
 
 app :: GitHubToHydraEnv -> Connection -> Application
-app env@GitHubToHydraEnv {gthEnvGitHubKey} conn =
+app env@GitHubToHydraEnv {gthEnvGitHubKey} conn = logRejectedHooks $ \remember ->
   Servant.serveWithContextT
     (Proxy :: Proxy BridgeAPI)
-    (gthEnvGitHubKey :. EmptyContext)
+    (gthEnvGitHubKey :. remember :. EmptyContext)
     (runGitHubToHydraT env)
     (bridgeServer conn)
 
