@@ -62,6 +62,7 @@ import GitHub.Data.Webhooks.Payload
     HookChecksInstallation (..),
     HookChecksPullRequest (..),
     HookChecksPullRequestTarget (..),
+    HookCommit (..),
     HookIssueComment (..),
     HookPullRequest (..),
     HookRepository (..),
@@ -178,6 +179,12 @@ pushHook conn _ (_, pushEvent@PushEvent {evPushHeadSha = Just headSha})
         (liftIO warnParseMergeQueueRefFailed)
         (handleMergeQueuePushed conn pushEvent headSha)
         (parseMergeQueueRef pushEvent.evPushRef)
+  -- For an annotated tag, "after" identifies the tag object. Pin the
+  -- jobset to head_commit.id so GitHub Checks receives the commit SHA.
+  | "refs/tags/" `Text.isPrefixOf` pushEvent.evPushRef =
+      case pushEvent.evPushHeadCommit of
+        Just commit | not pushEvent.evPushDeleted -> handlePushBranch conn pushEvent commit.whCommitSha
+        _ -> liftIO $ Text.putStrLn $ "Ignoring deleted or non-commit tag " <> pushEvent.evPushRef
   | isInterestingBranch = handlePushBranch conn pushEvent headSha
   | otherwise = liftIO $ do
       Text.putStrLn $
@@ -193,7 +200,7 @@ pushHook conn _ (_, pushEvent@PushEvent {evPushHeadSha = Just headSha})
       pushEvent.evPushRef `elem` ["refs/heads/" <> x | x <- ["main", "master", "develop"]]
         || any
           (`Text.isPrefixOf` pushEvent.evPushRef)
-          ["refs/" <> x <> "/" | x <- ["tags", "heads/release", "heads/ci"]]
+          ["refs/heads/release/", "refs/heads/ci/"]
 
     warnParseMergeQueueRefFailed =
       Text.putStrLn $
