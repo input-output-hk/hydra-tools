@@ -336,15 +336,19 @@ getValidToken buffer lease fetch = do
 toHydraNotification :: Notification -> Hydra.Notification
 toHydraNotification Notification {notificationChannel = chan, notificationData = payload}
   | chan == "eval_started", [_, jid] <- words (cs payload) = Hydra.EvalStarted (read jid)
-  | chan == "eval_added", [_, jid, eid] <- words (cs payload) = Hydra.EvalAdded (read jid) (read eid)
+  | chan == "eval_added", (_ : jid : eid : flags) <- words (cs payload), validErrorChanged flags = Hydra.EvalAdded (read jid) (read eid)
   | chan == "eval_cached", [_, jid, eid] <- words (cs payload) = Hydra.EvalCached (read jid) (read eid)
-  | chan == "eval_failed", [_, jid] <- words (cs payload) = Hydra.EvalFailed (read jid)
+  | chan == "eval_failed", (_ : jid : flags) <- words (cs payload), validErrorChanged flags = Hydra.EvalFailed (read jid)
   | chan == "build_queued", [bid] <- words (cs payload) = Hydra.BuildQueued (read bid)
   | chan == "cached_build_queued", [_, bid] <- words (cs payload) = Hydra.BuildQueued (read bid)
   | chan == "build_started", [bid] <- words (cs payload) = Hydra.BuildStarted (read bid)
   | chan == "build_finished", (bid : depBids) <- words (cs payload) = Hydra.BuildFinished (read bid) (map read depBids)
   | chan == "cached_build_finished", [_, bid] <- words (cs payload) = Hydra.BuildFinished (read bid) []
   | otherwise = error $ "Unhandled payload for chan: " ++ cs chan ++ ": " ++ cs payload
+  where
+    -- Hydra appends error_changed to these two events. Older producers omit it.
+    validErrorChanged :: [String] -> Bool
+    validErrorChanged flags = flags `elem` [[], ["0"], ["1"]]
 
 -- | True when the job name contains the @required@ or @nonrequired@ marker
 -- as a prefix, suffix, or dot-delimited component (e.g. @required@,

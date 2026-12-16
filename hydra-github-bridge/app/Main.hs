@@ -9,7 +9,6 @@ module Main where
 
 import Control.Concurrent.Async as Async
 import Data.ByteString.Char8 qualified as C8
-import Data.Functor (void)
 import Data.IORef (newIORef)
 import Data.Maybe (fromMaybe)
 import Data.String.Conversions (cs)
@@ -109,26 +108,20 @@ main = do
 
   let heartbeats = watchdogEnv.watchdogHeartbeats
 
-  void . Async.async $
-    withConnect
-      (ConnectInfo db 5432 db_user db_pass "hydra")
-      (watchdog watchdogEnv)
-
-  Async.mapConcurrently_
-    id
-    [ Async.replicateConcurrently_
-        numWorkers
-        ( withConnect
-            (ConnectInfo db 5432 db_user db_pass "hydra")
-            (runHydraToGitHubT hydraToGitHubEnv . statusHandlers heartbeats)
-        ),
-      withConnect
-        (ConnectInfo db 5432 db_user db_pass "hydra")
-        (hydraClient heartbeats env),
-      withConnect
-        (ConnectInfo db 5432 db_user db_pass "hydra")
-        (runHydraToGitHubT hydraToGitHubEnv . notificationWatcher heartbeats),
-      withConnect
-        (ConnectInfo db 5432 db_user db_pass "hydra")
-        (runApp heartbeats port . app gitHubToHydraEnv)
+  let withBridgeDb = withConnect (ConnectInfo db 5432 db_user db_pass "hydra")
+      statusWorker = withBridgeDb (runHydraToGitHubT hydraToGitHubEnv . statusHandlers heartbeats)
+  supervise $
+    [ ("watchdog", withBridgeDb (watchdog watchdogEnv)),
+      ("Hydra client", withBridgeDb (hydraClient heartbeats env)),
+      ("notification watcher", withBridgeDb (runHydraToGitHubT hydraToGitHubEnv . notificationWatcher heartbeats)),
+      ("web server", withBridgeDb (runApp heartbeats port . app gitHubToHydraEnv))
     ]
+      ++ replicate numWorkers ("status handler", statusWorker)
+
+-- All these workers live for the lifetime of the process. Let main exit on the
+-- first completion, without waiting for blocked siblings to acknowledge cancellation.
+supervise :: [(String, IO ())] -> IO ()
+supervise workers = do
+  threads <- mapM (\(name, action) -> Async.async (action >> pure name)) workers
+  (_, name) <- Async.waitAny threads
+  die (name <> " returned unexpectedly")

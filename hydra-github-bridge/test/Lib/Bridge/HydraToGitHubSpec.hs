@@ -2,18 +2,33 @@
 
 module Lib.Bridge.HydraToGitHubSpec (spec) where
 
+import Control.Exception (evaluate)
+import Control.Monad (forM_)
+import Database.PostgreSQL.Simple.Notification (Notification (..))
 import Lib.Bridge.HydraToGitHub
   ( EmitDecision (..),
     decideEmit,
     hasRequiredKeyword,
+    toHydraNotification,
   )
 import Lib.GitHub.Client
   ( CheckRunConclusion (..),
   )
-import Test.Hspec (Spec, describe, it, shouldBe)
+import qualified Lib.Hydra as Hydra
+import Test.Hspec (Spec, anyErrorCall, describe, it, shouldBe, shouldThrow)
 
 spec :: Spec
 spec = do
+  describe "evaluation notifications" $ do
+    let parse channel payload = toHydraNotification (Notification 1 channel payload)
+    it "accepts legacy payloads and both error_changed values" $
+      forM_ ["", " 0", " 1"] $ \suffix -> do
+        parse "eval_added" ("opaque 42 17" <> suffix) `shouldBe` Hydra.EvalAdded 42 17
+        parse "eval_failed" ("opaque 42" <> suffix) `shouldBe` Hydra.EvalFailed 42
+    it "rejects invalid flags and extra fields" $ do
+      evaluate (parse "eval_added" "opaque 42 17 2") `shouldThrow` anyErrorCall
+      evaluate (parse "eval_failed" "opaque 42 0 1") `shouldThrow` anyErrorCall
+
   describe "hasRequiredKeyword" $ do
     it "matches the bare word as a prefix" $
       hasRequiredKeyword "required" `shouldBe` True
