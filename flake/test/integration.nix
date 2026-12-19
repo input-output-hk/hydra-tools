@@ -198,14 +198,20 @@
 
             with subtest("Tag jobsets use the commit SHA for GitHub Checks"):
               commit = "5be4e02b22a6b65f5b59e2a658750a82c25a588a"
-              for tag, after in [("annotated", "953a6a13b0b866122573c82781cf1b28a4cc60f0"), ("lightweight", commit)]:
+              tag_object = "953a6a13b0b866122573c82781cf1b28a4cc60f0"
+              for tag, jobset, after in [
+                ("annotated", "annotated", tag_object),
+                ("lightweight", "lightweight", commit),
+                ("11.2.4", "tag-11-2-4", tag_object),
+                ("v11.2.4", "v11-2-4", commit),
+              ]:
                 hydra.succeed(
                   f"""jq '.ref = "refs/tags/{tag}" | .after = "{after}" | .head_commit.id = "{commit}"' ${pushedPayload} | """
                   "fake-send-webhook http://localhost:8811/hook push"
                 )
                 hydra.wait_until_succeeds(
                   'curl -fsS -H "Accept: application/json" '
-                  f"http://localhost:3000/jobset/input-output-hk-sample/{tag} | "
+                  f"http://localhost:3000/jobset/input-output-hk-sample/{jobset} | "
                   f"""jq -e '.flake == "git+https://github.com/input-output-hk/sample?rev={commit}&submodules=1"'""",
                   timeout=20
                 )

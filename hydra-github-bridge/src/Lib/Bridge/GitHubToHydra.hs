@@ -38,7 +38,7 @@ import Control.Monad.Reader (ReaderT (..), asks)
 import Control.Monad.Reader.Class (MonadReader)
 import Data.Aeson qualified as Aeson
 import Data.Bifunctor (Bifunctor (..))
-import Data.Char (isNumber)
+import Data.Char (isDigit, isNumber)
 import Data.Maybe (fromMaybe)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
@@ -302,7 +302,13 @@ handlePushBranch conn pushEvent headSha = do
         fromMaybe
           (Text.drop (Text.length "refs/tags/") pushEvent.evPushRef)
           (Text.stripPrefix "refs/heads/" pushEvent.evPushRef)
-      jobsetName = escapeHydraName refName
+      -- Hydra rejects jobset names starting with a digit, e.g. the tag 11.2.4.
+      jobsetName
+        | "refs/tags/" `Text.isPrefixOf` pushEvent.evPushRef,
+          Just (firstChar, _) <- Text.uncons refName,
+          isDigit firstChar =
+            "tag-" <> escapeHydraName refName
+        | otherwise = escapeHydraName refName
       jobset =
         Hydra.defHydraFlakeJobset
           { Hydra.hjKeepnr = keepEvals,
