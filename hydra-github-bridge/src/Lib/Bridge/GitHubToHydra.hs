@@ -38,7 +38,7 @@ import Control.Monad.Reader (ReaderT (..), asks)
 import Control.Monad.Reader.Class (MonadReader)
 import Data.Aeson qualified as Aeson
 import Data.Bifunctor (Bifunctor (..))
-import Data.Char (isNumber)
+import Data.Char (isDigit, isNumber)
 import Data.Maybe (fromMaybe)
 import Data.Proxy (Proxy (..))
 import Data.Text (Text)
@@ -62,6 +62,7 @@ import GitHub.Data.Webhooks.Payload
     HookChecksInstallation (..),
     HookChecksPullRequest (..),
     HookChecksPullRequestTarget (..),
+    HookCommit (..),
     HookIssueComment (..),
     HookPullRequest (..),
     HookRepository (..),
@@ -70,7 +71,7 @@ import GitHub.Data.Webhooks.Payload
     PullRequestTarget (..),
   )
 import Lib.Bridge.Watchdog (Heartbeats, updateHeartbeat)
-import Lib.GitHub (BridgeAPI, GitHubKey, HealthEndpointAPI, SingleHookEndpointAPI)
+import Lib.GitHub (BridgeAPI, GitHubKey, HealthEndpointAPI, SingleHookEndpointAPI, logRejectedHooks)
 import Lib.Hydra (Command, HydraClientEnv, HydraJobset)
 import Lib.Hydra qualified as Hydra
 import Network.HTTP.Client (newManager)
@@ -135,10 +136,10 @@ runApp heartbeats port app' =
     heartbeatMiddleware midapp req resp = updateHeartbeat' >> midapp req resp
 
 app :: GitHubToHydraEnv -> Connection -> Application
-app env@GitHubToHydraEnv {gthEnvGitHubKey} conn =
+app env@GitHubToHydraEnv {gthEnvGitHubKey} conn = logRejectedHooks $ \remember ->
   Servant.serveWithContextT
     (Proxy :: Proxy BridgeAPI)
-    (gthEnvGitHubKey :. EmptyContext)
+    (gthEnvGitHubKey :. remember :. EmptyContext)
     (runGitHubToHydraT env)
     (bridgeServer conn)
 
@@ -178,6 +179,12 @@ pushHook conn _ (_, pushEvent@PushEvent {evPushHeadSha = Just headSha})
         (liftIO warnParseMergeQueueRefFailed)
         (handleMergeQueuePushed conn pushEvent headSha)
         (parseMergeQueueRef pushEvent.evPushRef)
+  -- For an annotated tag, "after" identifies the tag object. Pin the
+  -- jobset to head_commit.id so GitHub Checks receives the commit SHA.
+  | "refs/tags/" `Text.isPrefixOf` pushEvent.evPushRef =
+      case pushEvent.evPushHeadCommit of
+        Just commit | not pushEvent.evPushDeleted -> handlePushBranch conn pushEvent commit.whCommitSha
+        _ -> liftIO $ Text.putStrLn $ "Ignoring deleted or non-commit tag " <> pushEvent.evPushRef
   | isInterestingBranch = handlePushBranch conn pushEvent headSha
   | otherwise = liftIO $ do
       Text.putStrLn $
@@ -193,7 +200,7 @@ pushHook conn _ (_, pushEvent@PushEvent {evPushHeadSha = Just headSha})
       pushEvent.evPushRef `elem` ["refs/heads/" <> x | x <- ["main", "master", "develop"]]
         || any
           (`Text.isPrefixOf` pushEvent.evPushRef)
-          ["refs/" <> x <> "/" | x <- ["tags", "heads/release", "heads/ci"]]
+          ["refs/heads/release/", "refs/heads/ci/"]
 
     warnParseMergeQueueRefFailed =
       Text.putStrLn $
@@ -295,7 +302,13 @@ handlePushBranch conn pushEvent headSha = do
         fromMaybe
           (Text.drop (Text.length "refs/tags/") pushEvent.evPushRef)
           (Text.stripPrefix "refs/heads/" pushEvent.evPushRef)
-      jobsetName = escapeHydraName refName
+      -- Hydra rejects jobset names starting with a digit, e.g. the tag 11.2.4.
+      jobsetName
+        | "refs/tags/" `Text.isPrefixOf` pushEvent.evPushRef,
+          Just (firstChar, _) <- Text.uncons refName,
+          isDigit firstChar =
+            "tag-" <> escapeHydraName refName
+        | otherwise = escapeHydraName refName
       jobset =
         Hydra.defHydraFlakeJobset
           { Hydra.hjKeepnr = keepEvals,

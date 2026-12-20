@@ -67,6 +67,21 @@
             hydra.wait_for_unit("hydra-github-bridge.service")
             hydra.wait_for_open_port(8811, timeout=20)
 
+            with subtest("A rejected webhook logs only its claimed identifiers"):
+              status = hydra.succeed(
+                "curl -sS -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' "
+                "-H 'X-GitHub-Event: pull_request' -H 'X-GitHub-Hook-ID: 42' "
+                "-H 'X-GitHub-Delivery: test-delivery' -H 'X-Hub-Signature: sha1=invalid' "
+                "--data-binary @${prOpenedPayload} http://localhost:8811/hook"
+              )
+              assert status == "401", status
+              hydra.wait_until_succeeds(
+                "journalctl -u hydra-github-bridge.service -o cat -g github_webhook_401 | "
+                """jq -es '. == [{message:"github_webhook_401", claimed_repository:"input-output-hk/sample",
+                  hook_id:"42", delivery:"test-delivery", event:"pull_request", target_id:null, target_type:null}]'""",
+                timeout=10
+              )
+
             # Use the bridge to create a jobset via webhook
             hydra.succeed("fake-send-webhook http://localhost:8811/hook pull_request < ${prOpenedPayload}")
             hydra.wait_until_succeeds(
